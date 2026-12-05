@@ -758,10 +758,18 @@
                 <div class="card no-print" style="border:2px solid #0284c7; background:#f0f9ff; margin-bottom:20px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                         <h3 style="color:#0369a1; font-size:15px;">🤖 Asistente IA — Armar cotización automáticamente</h3>
-                        <button class="btn" onclick="configurarApiKeyIA()" style="background:#e0f2fe; color:#0369a1; font-size:12px; padding:6px 10px;">⚙️ API Key</button>
+                        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                            <select id="ia-proveedor-cotizaciones" onchange="cambiarProveedorCotizaciones(this.value)" style="max-width:135px; padding:6px 8px; border:1px solid #bae6fd; border-radius:6px; background:white; color:#075985; font-size:12px;">
+                                <option value="groq">Groq</option>
+                                <option value="gemini">Gemini</option>
+                            </select>
+                            <select id="ia-modelo-cotizaciones" onchange="cambiarModeloCotizaciones(this.value)" style="max-width:175px; padding:6px 8px; border:1px solid #bae6fd; border-radius:6px; background:white; color:#075985; font-size:12px;">
+                            </select>
+                            <button class="btn" onclick="configurarApiKeyProveedorCotizaciones()" style="background:#e0f2fe; color:#0369a1; font-size:12px; padding:6px 10px;">⚙️ API Key</button>
+                        </div>
                     </div>
                     <div class="form-group" style="margin-bottom:10px;">
-                        <label>Describe el trabajo a cotizar (la IA buscará precios de mercado y armará las secciones/ítems)</label>
+                        <label>Describe el trabajo a cotizar (la IA usará tu catálogo y cotizaciones anteriores para armar las secciones/ítems)</label>
                         <textarea id="ia-descripcion" rows="3" placeholder="Ej: Remodelación de baño de 6m²: cambio de sanitario y lavatorio, tarrajeo e impermeabilizado, colocación de porcelanato en piso y pared, pintura, mano de obra 4 días."></textarea>
                     </div>
                     <div class="form-group" style="margin-bottom:10px;">
@@ -771,10 +779,10 @@
                         <div id="ia-archivos-lista" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;"></div>
                     </div>
                     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                        <button class="btn btn-primary" id="btn-ia-generar" onclick="generarCotizacionIA()">🔍 Buscar precios y armar cotización</button>
+                        <button class="btn btn-primary" id="btn-ia-generar" onclick="generarCotizacionIA()">🤖 Analizar y armar cotización</button>
                         <span id="ia-status" style="font-size:13px; color:#0369a1;"></span>
                     </div>
-                    <p style="font-size:11px; color:#64748b; margin-top:8px;">La IA usa tu catálogo actual, más las imágenes/documentos que adjuntes, como referencia, y busca en internet los precios que no tengas guardados. Revisa siempre los montos antes de enviar la cotización al cliente.</p>
+                    <p style="font-size:11px; color:#64748b; margin-top:8px;">La IA usa tus cotizaciones anteriores y tu catálogo como referencias prioritarias. Si un precio no figura allí, lo señalará como estimado para que lo verifiques. Admite fotografías como referencia; convierte los PDF a imágenes antes de adjuntarlos. Revisa siempre los montos antes de enviar la cotización al cliente.</p>
                 </div>
 
                 <!-- Control de secciones -->
@@ -1906,7 +1914,7 @@
 
     <script>
         // ── CONTROL DE VERSIONES Y TEMA ───────────────────────────────
-        const APP_RELEASE = '4.0.7'; // versión de esta entrega
+        const APP_RELEASE = '4.1.0'; // versión de esta entrega
         // Instantánea del HTML inicial: se captura una sola vez al ejecutar este script,
         // antes de que window.onload y los módulos modifiquen el DOM.
         const APP_MARKUP_SNAPSHOT = document.body.innerHTML;
@@ -2426,9 +2434,19 @@ async function guardarEnNube(nombreTabla, datosArray) {
     }
 }
         
-        // ═══════════════ ASISTENTE IA (Gemini): precios de mercado + armado automático ═══════════════
+        // ═══════════════ ASISTENTES IA: Groq exclusivo para Cotizaciones; Gemini para los demás módulos ═══════════════
         const GEMINI_MODELO = "gemini-2.5-flash";
-        let GEMINI_API_KEY = localStorage.getItem('gemini_api_key') || '';
+        let GEMINI_API_KEY = localStorage.getItem('gemini_api_key') || ''; // Clave compartida por Requerimiento y Reportes
+        let GEMINI_API_KEY_COTIZACIONES = localStorage.getItem('gemini_api_key_cotizaciones') || '';
+        const GROQ_MODELO_COTIZACIONES = "qwen/qwen3.8-27b";
+        let GROQ_API_KEY_COTIZACIONES = localStorage.getItem('groq_api_key_cotizaciones') || '';
+        const GEMINI_MODELOS_COTIZACIONES = {
+            "gemini-3.8-flash": "Gemini 3.8 Flash",
+            "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+            "gemini-2.5-flash": "Gemini 2.5 Flash (heredado)"
+        };
+        let PROVEEDOR_IA_COTIZACIONES = localStorage.getItem('ia_proveedor_cotizaciones') || 'groq';
+        let MODELO_GEMINI_COTIZACIONES = localStorage.getItem('ia_modelo_gemini_cotizaciones') || 'gemini-3.8-flash';
 
         // ── Adjuntos de referencia para la IA (imágenes / PDF) ──
         let iaArchivosState = []; // [{name, mimeType, base64, sizeKB}]
@@ -2478,22 +2496,73 @@ async function guardarEnNube(nombreTabla, datosArray) {
             }).join('');
         }
 
-        function configurarApiKeyIA() {
-            const actual = GEMINI_API_KEY ? '(ya configurada, se muestra oculta)' : '';
-            const nueva = prompt(
-                "Pega tu clave de API de Gemini (Google AI Studio).\n" +
-                "Se guarda solo en este navegador, nunca se envía a nuestros servidores.\n" +
-                "Puedes crear una gratis en https://aistudio.google.com/apikey\n\n" + actual,
-                GEMINI_API_KEY
-            );
-            if (nueva === null) return;
-            GEMINI_API_KEY = nueva.trim();
-            localStorage.setItem('gemini_api_key', GEMINI_API_KEY);
-            mostrarToast(GEMINI_API_KEY ? "🔑 API Key guardada." : "🔑 API Key eliminada.", "info");
+        function inicializarSelectorIACotizaciones() {
+            const proveedorEl = document.getElementById('ia-proveedor-cotizaciones');
+            const modeloEl = document.getElementById('ia-modelo-cotizaciones');
+            if (!proveedorEl || !modeloEl) return;
+            proveedorEl.value = PROVEEDOR_IA_COTIZACIONES;
+            renderModelosIACotizaciones();
         }
 
-        // Arma el contexto de precios propios para la IA: ítems de cotizaciones anteriores (el más reciente
-        // de cada descripción) y catálogo completo, ordenados por parecido con lo que se pidió.
+        function renderModelosIACotizaciones() {
+            const modeloEl = document.getElementById('ia-modelo-cotizaciones');
+            if (!modeloEl) return;
+            if (PROVEEDOR_IA_COTIZACIONES === 'groq') {
+                modeloEl.innerHTML = `<option value="${GROQ_MODELO_COTIZACIONES}">Qwen 3.8 27B</option>`;
+                modeloEl.value = GROQ_MODELO_COTIZACIONES;
+                modeloEl.disabled = true;
+            } else {
+                modeloEl.disabled = false;
+                modeloEl.innerHTML = Object.entries(GEMINI_MODELOS_COTIZACIONES)
+                    .map(([id, nombre]) => `<option value="${id}">${nombre}</option>`).join('');
+                if (!GEMINI_MODELOS_COTIZACIONES[MODELO_GEMINI_COTIZACIONES]) {
+                    MODELO_GEMINI_COTIZACIONES = 'gemini-3.8-flash';
+                }
+                modeloEl.value = MODELO_GEMINI_COTIZACIONES;
+            }
+        }
+
+        function cambiarProveedorCotizaciones(proveedor) {
+            if (!['groq', 'gemini'].includes(proveedor)) return;
+            PROVEEDOR_IA_COTIZACIONES = proveedor;
+            localStorage.setItem('ia_proveedor_cotizaciones', proveedor);
+            renderModelosIACotizaciones();
+            const nombre = proveedor === 'groq' ? 'Groq' : 'Gemini';
+            mostrarToast(`Motor de Cotizaciones cambiado a ${nombre}.`, "info");
+        }
+
+        function cambiarModeloCotizaciones(modelo) {
+            if (PROVEEDOR_IA_COTIZACIONES !== 'gemini' || !GEMINI_MODELOS_COTIZACIONES[modelo]) return;
+            MODELO_GEMINI_COTIZACIONES = modelo;
+            localStorage.setItem('ia_modelo_gemini_cotizaciones', modelo);
+            mostrarToast(`Modelo de Cotizaciones: ${GEMINI_MODELOS_COTIZACIONES[modelo]}.`, "info");
+        }
+
+        function configurarApiKeyProveedorCotizaciones() {
+            if (PROVEEDOR_IA_COTIZACIONES === 'groq') {
+                const nueva = prompt(
+                    "Pega tu clave API de Groq.\\nSe guarda en este navegador para Cotizaciones.\\nhttps://console.groq.com/keys",
+                    GROQ_API_KEY_COTIZACIONES
+                );
+                if (nueva === null) return;
+                GROQ_API_KEY_COTIZACIONES = nueva.trim();
+                if (GROQ_API_KEY_COTIZACIONES) localStorage.setItem('groq_api_key_cotizaciones', GROQ_API_KEY_COTIZACIONES);
+                else localStorage.removeItem('groq_api_key_cotizaciones');
+                mostrarToast(GROQ_API_KEY_COTIZACIONES ? "API Key de Groq guardada." : "API Key de Groq eliminada.", "info");
+            } else {
+                const nueva = prompt(
+                    "Pega tu clave API de Gemini (Google AI Studio).\\nSe usa solo para Cotizaciones y se guarda en este navegador.\\nhttps://aistudio.google.com/apikey",
+                    GEMINI_API_KEY_COTIZACIONES
+                );
+                if (nueva === null) return;
+                GEMINI_API_KEY_COTIZACIONES = nueva.trim();
+                if (GEMINI_API_KEY_COTIZACIONES) localStorage.setItem('gemini_api_key_cotizaciones', GEMINI_API_KEY_COTIZACIONES);
+                else localStorage.removeItem('gemini_api_key_cotizaciones');
+                mostrarToast(GEMINI_API_KEY_COTIZACIONES ? "API Key de Gemini guardada solo para Cotizaciones." : "API Key de Gemini de Cotizaciones eliminada.", "info");
+            }
+        }
+
+        // Arma el contexto de precios propios para la IA: historial y catálogo de la empresa.
         function construirContextoPreciosIA(descripcion) {
             const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
             const palabras = new Set(norm(descripcion).split(/[^a-z0-9]+/).filter(w => w.length > 3));
@@ -2512,13 +2581,26 @@ async function guardarEnNube(nombreTabla, datosArray) {
                 }));
             });
             const hist = Array.from(vistos.values()).map(x => Object.assign({ p: puntaje(x.desc) }, x))
-                .sort((a, b) => b.p - a.p).slice(0, 400);
+                .sort((a, b) => b.p - a.p).slice(0, 60);
             const cat = (memoriaCatalogo || []).map(i => ({ desc: i.desc, unid: i.unid, precio: i.precio, p: puntaje(i.desc) }))
-                .sort((a, b) => b.p - a.p).slice(0, 400);
+                .sort((a, b) => b.p - a.p).slice(0, 60);
             return {
                 historialResumen: hist.map(h => `${h.desc} | ${h.unid} | S/ ${h.precio} | ${h.ref}`).join('\n'),
                 catalogoResumen: cat.map(i => `${i.desc} | ${i.unid} | S/ ${i.precio}`).join('\n')
             };
+        }
+
+        // Extrae JSON incluso si el proveedor agrega cercas Markdown o texto accesorio.
+        function extraerJSONCotizacionIA(texto) {
+            const bruto = String(texto || '').replace(/```(?:json)?/gi, '').trim();
+            if (!bruto) return null;
+            try { return JSON.parse(bruto); } catch (e) {}
+            const inicio = bruto.indexOf('{');
+            const fin = bruto.lastIndexOf('}');
+            if (inicio >= 0 && fin > inicio) {
+                try { return JSON.parse(bruto.slice(inicio, fin + 1)); } catch (e) {}
+            }
+            return null;
         }
 
         async function generarCotizacionIA() {
@@ -2527,86 +2609,135 @@ async function guardarEnNube(nombreTabla, datosArray) {
             const btn = document.getElementById('btn-ia-generar');
 
             if (!descripcion && iaArchivosState.length === 0) {
-                return mostrarToast("⚠️ Describe el trabajo o adjunta al menos una imagen/documento.", "warning");
+                return mostrarToast("⚠️ Describe el trabajo o adjunta al menos una imagen.", "warning");
             }
-            if (!GEMINI_API_KEY) {
-                mostrarToast("⚠️ Configura primero tu API Key (botón ⚙️ API Key).", "warning");
-                return configurarApiKeyIA();
+
+            const esGroq = PROVEEDOR_IA_COTIZACIONES === 'groq';
+            const apiKey = esGroq ? GROQ_API_KEY_COTIZACIONES : GEMINI_API_KEY_COTIZACIONES;
+            const modelo = esGroq ? GROQ_MODELO_COTIZACIONES : MODELO_GEMINI_COTIZACIONES;
+            if (!apiKey) {
+                mostrarToast(`⚠️ Configura primero la API Key de ${esGroq ? 'Groq' : 'Gemini'}.`, "warning");
+                return configurarApiKeyProveedorCotizaciones();
+            }
+
+            const pdfs = iaArchivosState.filter(a => a.mimeType === 'application/pdf');
+            if (esGroq && pdfs.length) {
+                return mostrarToast("⚠️ Qwen de Groq no recibe PDF directamente en este asistente. Convierte los PDF a JPG o PNG y vuelve a adjuntarlos.", "warning");
             }
 
             btn.disabled = true;
-            statusEl.textContent = iaArchivosState.length > 0
-                ? `🔎 Analizando ${iaArchivosState.length} adjunto(s) y buscando precios de mercado...`
-                : "🔎 Buscando precios de mercado y armando la cotización...";
+            statusEl.textContent = iaArchivosState.length
+                ? `🖼️ Analizando ${iaArchivosState.length} adjunto(s) con ${esGroq ? 'Groq' : 'Gemini'}...`
+                : `🤖 Armando cotización con ${esGroq ? 'Groq' : 'Gemini'}...`;
 
-            // Catálogo actual como referencia de precios ya conocidos
-            // Contexto de precios propios: cotizaciones anteriores (prioridad) + catálogo completo,
-            // ordenados por parecido con lo que se pidió en esta cotización.
             const { catalogoResumen, historialResumen } = construirContextoPreciosIA(descripcion);
-
             const systemPrompt =
-`Eres un asistente de cotizaciones para "Alexander Diseño & Construcción", empresa de construcción, drywall, estructuras y remodelaciones en Chiclayo, Perú.
-Se te da la descripción de un trabajo, un catálogo de precios ya guardados por la empresa y, opcionalmente, imágenes o documentos (fotos del lugar, planos, cotizaciones previas, fichas técnicas) que debes usar como referencia principal para precisar medidas, materiales, cantidades y acabados.
-Tu tarea:
-1. Si se adjuntaron imágenes o documentos, analízalos primero: identifica ambientes, medidas aproximadas, materiales visibles, cantidades y cualquier dato de precio que ya aparezca en ellos, y úsalos para afinar la cotización.
-2. Descompón el trabajo en ítems concretos (materiales y mano de obra) agrupados en secciones lógicas (ej: DEMOLICIÓN, GASFITERÍA, ACABADOS, MANO DE OBRA).
-3. Para cada ítem busca PRIMERO en las COTIZACIONES ANTERIORES de la empresa (son precios realmente cobrados a clientes: tienen la prioridad más alta) y después en el CATÁLOGO. Si hay coincidencia (mismo material o trabajo, aunque la redacción cambie un poco), usa esa descripción, unidad y precio en soles (S/). Si un mismo ítem aparece en ambos, prefiere la cotización anterior más reciente.
-4. Si un ítem NO está en las cotizaciones anteriores, ni en el catálogo, ni en los adjuntos, usa la herramienta de búsqueda web para encontrar un precio de mercado actual y razonable en Perú, en soles, y úsalo.
-5. Nunca inventes un precio sin buscarlo o basarlo en las cotizaciones anteriores/catálogo/adjuntos.
+`Eres un asistente técnico de presupuestos para "Alexander Diseño & Construcción", empresa de construcción, drywall, estructuras y remodelaciones en Chiclayo, Perú.
+Recibirás la descripción del trabajo, el catálogo de precios de la empresa, cotizaciones anteriores y, opcionalmente, imágenes o documentos.
+Tareas:
+1. Analiza las imágenes para identificar elementos visibles, dimensiones solo cuando haya referencias suficientes, materiales, cantidades aproximadas y acabados. No afirmes medidas exactas que no puedan verificarse.
+2. Descompón el trabajo en ítems concretos, incluyendo materiales y mano de obra cuando corresponda, agrupados en secciones lógicas.
+3. Prioriza los precios de COTIZACIONES ANTERIORES; después, los del CATÁLOGO. Si hay varias coincidencias, usa la cotización más reciente. Conserva unidades y precios en soles.
+4. Si no existe un precio de referencia, no afirmes que fue consultado en internet. Propón un valor solo como ESTIMACIÓN técnica razonada e indica en "notas" que debe verificarse localmente.
+5. No inventes dimensiones, marcas, especificaciones o cantidades. Señala datos críticos faltantes y usa cantidades provisionales conservadoras solo si es imprescindible.
+6. Devuelve ítems con desc, unid, cant y precio numérico.
 
-Responde ÚNICAMENTE con un JSON válido, sin texto adicional, sin markdown, con esta forma exacta:
-{"secciones":[{"nombre":"NOMBRE SECCION","items":[{"desc":"Descripción del ítem","unid":"m²|ml|Pto|Und|Global|m³","cant":1,"precio":0}]}],"notas":"breve nota indicando qué precios vinieron de cotizaciones anteriores (con su número), cuáles del catálogo, cuáles de búsqueda web y qué se dedujo de los adjuntos"}
+Responde ÚNICAMENTE con JSON válido, sin markdown ni texto adicional:
+{"secciones":[{"nombre":"NOMBRE SECCION","items":[{"desc":"Descripción del ítem","unid":"m²","cant":1,"precio":0}]}],"notas":"Origen de precios y datos que deben verificarse."}
 
-COTIZACIONES ANTERIORES DE LA EMPRESA (descripción | unidad | precio S/ | cotización de origen):
+COTIZACIONES ANTERIORES (descripción | unidad | precio S/ | cotización de origen):
 ${historialResumen || '(sin cotizaciones anteriores)'}
 
-CATÁLOGO ACTUAL DE LA EMPRESA (descripción | unidad | precio S/):
+CATÁLOGO ACTUAL (descripción | unidad | precio S/):
 ${catalogoResumen || '(catálogo vacío)'}`;
 
-            // Partes del mensaje: texto + adjuntos (imágenes/PDF) como referencia
-            const userParts = [];
-            userParts.push({ text: descripcion || "Analiza los archivos adjuntos y arma la cotización correspondiente." });
-            iaArchivosState.forEach(a => {
-                userParts.push({ inline_data: { mime_type: a.mimeType, data: a.base64 } });
-            });
-
             try {
-                const response = await fetch(
-                    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODELO}:generateContent`,
-                    {
+                let response, data, textoCompleto = "", detalleRespuesta = "";
+
+                if (esGroq) {
+                    const contenidoUsuario = [{ type: "text", text: descripcion || "Analiza los archivos adjuntos y arma la cotización." }];
+                    iaArchivosState.forEach(a => contenidoUsuario.push({
+                        type: "image_url",
+                        image_url: { url: `data:${a.mimeType};base64,${a.base64}` }
+                    }));
+                    response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "x-goog-api-key": GEMINI_API_KEY
-                        },
+                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
                         body: JSON.stringify({
-                            system_instruction: { parts: [{ text: systemPrompt }] },
-                            contents: [{ role: "user", parts: userParts }],
-                            tools: [{ google_search: {} }]
+                            model: modelo,
+                            temperature: 0.2,
+                            max_completion_tokens: 8192,
+                            response_format: { type: "json_object" },
+                            messages: [
+                                { role: "system", content: systemPrompt },
+                                { role: "user", content: contenidoUsuario }
+                            ]
                         })
-                    }
-                );
-
-                const data = await response.json();
-
-                if (data.error) {
-                    throw new Error(data.error.message || "Error de la API");
+                    });
+                    data = await response.json();
+                    if (!response.ok || data.error) throw new Error(data.error?.message || `Error HTTP ${response.status}`);
+                    textoCompleto = data.choices?.[0]?.message?.content || "";
+                } else {
+                    const userParts = [{ text: descripcion || "Analiza los archivos adjuntos y arma la cotización." }];
+                    iaArchivosState.forEach(a => userParts.push({
+                        inline_data: { mime_type: a.mimeType, data: a.base64 }
+                    }));
+                    response = await fetch(
+                        `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+                            body: JSON.stringify({
+                                system_instruction: { parts: [{ text: systemPrompt }] },
+                                contents: [{ role: "user", parts: userParts }],
+                                generationConfig: {
+                                    responseMimeType: "application/json",
+                                    responseSchema: {
+                                        type: "OBJECT",
+                                        properties: {
+                                            secciones: { type: "ARRAY", items: {
+                                                type: "OBJECT",
+                                                properties: {
+                                                    nombre: { type: "STRING" },
+                                                    items: { type: "ARRAY", items: { type: "OBJECT", properties: {
+                                                        desc: { type: "STRING" }, unid: { type: "STRING" },
+                                                        cant: { type: "NUMBER" }, precio: { type: "NUMBER" }
+                                                    }, required: ["desc", "unid", "cant", "precio"] } }
+                                                }, required: ["nombre", "items"]
+                                            } },
+                                            notas: { type: "STRING" }
+                                        }, required: ["secciones", "notas"]
+                                    },
+                                    temperature: 0.2,
+                                    maxOutputTokens: 8192
+                                }
+                            })
+                        }
+                    );
+                    data = await response.json();
+                    if (!response.ok || data.error) throw new Error(data.error?.message || `Error HTTP ${response.status}`);
+                    const candidato = data.candidates?.[0];
+                    const partes = candidato?.content?.parts || [];
+                    textoCompleto = partes.filter(p => typeof p.text === 'string').map(p => p.text).join("\n").trim();
+                    detalleRespuesta = [
+                        candidato?.finishReason ? `Motivo de finalización: ${candidato.finishReason}` : '',
+                        data.promptFeedback?.blockReason ? `Bloqueo: ${data.promptFeedback.blockReason}` : '',
+                        !textoCompleto && partes.length ? `Partes recibidas: ${partes.length}, sin texto legible.` : ''
+                    ].filter(Boolean).join(' | ');
                 }
 
-                const partes = (data.candidates && data.candidates[0] && data.candidates[0].content
-                    ? data.candidates[0].content.parts : []) || [];
-                const textoCompleto = partes.filter(p => p.text).map(p => p.text).join("\n");
+                const resultado = extraerJSONCotizacionIA(textoCompleto);
+                if (!resultado) {
+                    if (!textoCompleto && detalleRespuesta) throw new Error(`Gemini no entregó contenido utilizable. ${detalleRespuesta}. Revisa el modelo seleccionado y los límites de tu proyecto en Google AI Studio.`);
+                    const muestra = textoCompleto ? ` Respuesta recibida: ${textoCompleto.slice(0, 220)}` : '';
+                    throw new Error(`Gemini respondió, pero no produjo un JSON válido.${detalleRespuesta ? ' ' + detalleRespuesta + '.' : ''}${muestra}`);
+                }
+                if (!Array.isArray(resultado.secciones)) throw new Error("La respuesta JSON no contiene un arreglo 'secciones' válido.");
 
-                const limpio = textoCompleto.replace(/```json|```/g, "").trim();
-                const jsonMatch = limpio.match(/\{[\s\S]*\}/);
-                if (!jsonMatch) throw new Error("La IA no devolvió un JSON reconocible.");
-
-                const resultado = JSON.parse(jsonMatch[0]);
-                fusionarSeccionesIA(resultado.secciones || []);
-
+                fusionarSeccionesIA(resultado.secciones);
                 if (resultado.notas) {
                     const obsEl = document.getElementById('cot-observaciones');
-                    const notaIA = "\n[IA] " + resultado.notas;
+                    const notaIA = `\\n[IA ${esGroq ? 'Groq' : 'Gemini'} / ${modelo}] ` + resultado.notas;
                     if (!obsEl.value.includes(notaIA.trim())) obsEl.value += notaIA;
                     sincronizarNotas();
                 }
@@ -2615,16 +2746,18 @@ ${catalogoResumen || '(catálogo vacío)'}`;
                 document.getElementById('ia-descripcion').value = "";
                 iaArchivosState = [];
                 renderArchivosIA();
-                mostrarToast("✅ Cotización armada por la IA. Revisa los precios antes de enviar.", "success");
+                mostrarToast(`✅ Cotización armada con ${esGroq ? 'Groq' : 'Gemini'}. Verifica precios y metrados antes de enviar.`, "success");
 
             } catch (err) {
-                console.error(err);
+                console.error("Error IA Cotizaciones:", err);
                 statusEl.textContent = "";
-                mostrarToast("❌ Error del asistente IA: " + err.message, "danger");
+                mostrarToast(`❌ Error de ${esGroq ? 'Groq' : 'Gemini'}: ${err.message}. Puedes cambiar de proveedor y volver a intentarlo.`, "danger");
             } finally {
                 btn.disabled = false;
             }
         }
+
+        document.addEventListener('DOMContentLoaded', inicializarSelectorIACotizaciones);
 
         // ═══════════════ CALCULADORA DE METRADOS Y MATERIALES ═══════════════
         // Ratios de referencia de la industria peruana (bolsas/m³, m³/m³, kg/m³, etc.).
